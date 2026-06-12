@@ -94,7 +94,7 @@ export function buildModel(csvTexts) {
   const scaleRaw = parseCsv(csvTexts.stepScale)
   asObjects(scaleRaw, TAB_NAMES.stepScale, ['Scale Group', 'Step'])
   const diffRows = asObjects(parseCsv(csvTexts.differentials), TAB_NAMES.differentials, [
-    'Proposal', 'Role', 'Title', 'Amount', 'Stacks', 'Available From Year',
+    'Role', 'Differential', 'BDS Amount', 'BDS From Year', 'Union Amount', 'Union From Year', 'Stacks', 'Auto',
   ])
 
   const roles = rolesRows.map((r) => ({ role: r['Role'], scaleGroup: r['Scale Group'] }))
@@ -135,14 +135,18 @@ export function buildModel(csvTexts) {
     ;(stepScale[group] ??= {})[step] = byYear
   }
 
+  // One row per situation, with each proposal's amount side by side.
+  // A blank amount means that proposal does not offer the differential.
   const differentials = diffRows.map((r, i) => ({
-    id: `${r['Proposal']}-${i}`,
-    proposal: r['Proposal'], // 'Union' | 'BDS'
+    id: `diff-${i}`,
     rolesCell: r['Role'], // 'All' or comma-separated role names
-    title: r['Title'],
-    amount: parseNumber(r['Amount']),
+    title: r['Differential'],
+    bdsAmount: parseNumber(r['BDS Amount']),
+    bdsFromYear: parseNumber(r['BDS From Year']),
+    unionAmount: parseNumber(r['Union Amount']),
+    unionFromYear: parseNumber(r['Union From Year']),
     stacks: r['Stacks'].toLowerCase() !== 'no',
-    fromYear: parseNumber(r['Available From Year']),
+    auto: r['Auto'].toLowerCase() === 'yes', // applied from hire year, no checkbox
     note: r['Note'] ?? '',
   }))
 
@@ -164,9 +168,10 @@ export function differentialAppliesToRole(diff, role) {
   return diff.rolesCell.split(',').map((s) => s.trim()).includes(role)
 }
 
-export function differentialEligible(diff, hireYear, inYear) {
-  if (diff.fromYear == null) return true
-  return inYear - hireYear >= diff.fromYear
+function sideValue(amount, fromYear, hireYear, inYear) {
+  if (amount == null) return 0
+  if (fromYear != null && inYear - hireYear < fromYear) return 0
+  return amount
 }
 
 // selection: { role, hireYear, isAdmin, selectedIds: Set-like object {id: true} }
@@ -194,11 +199,11 @@ export function computeYear(model, selection, year) {
   let bdsExtra = 0
   let unionExtra = 0
   for (const d of model.differentials) {
-    if (!selectedIds[d.id] || d.amount == null) continue
     if (!differentialAppliesToRole(d, role)) continue
-    if (!differentialEligible(d, hireYear, year)) continue
-    if (d.proposal === 'BDS') bdsExtra += d.amount
-    else unionExtra += d.amount
+    // Auto rows (seniority/longevity) apply from hire year; others need a checkbox
+    if (!d.auto && !selectedIds[d.id]) continue
+    bdsExtra += sideValue(d.bdsAmount, d.bdsFromYear, hireYear, year)
+    unionExtra += sideValue(d.unionAmount, d.unionFromYear, hireYear, year)
   }
 
   return {
